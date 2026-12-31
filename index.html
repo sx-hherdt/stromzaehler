@@ -451,6 +451,7 @@
                 </div>
 
                 <hr class="border-slate-200 my-4">
+                <div>
                     <div class="flex items-center justify-between mb-2">
                         <h5 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Fertiger Google-Apps-Script-Code</h5>
                         <button id="btnCopyAppsScript" type="button"
@@ -1323,6 +1324,7 @@ function doPost(e) {
             showOcrStatus('Die KI liest das Display aus (1.8.0 & 2.8.0)...', 'info');
             const apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+            const prompt = 'Lies die Zählerstände von diesem Foto eines digitalen Stromzählers (Zweirichtungszähler, z. B. Logarex LK13BE) aus. Extrahiere den Wert für 1.8.0 (Bezug/Verbrauch in kWh) und 2.8.0 (Einspeisung/Balkonkraftwerk in kWh). Falls ein Wert nicht sichtbar ist, setze ihn auf null. Gib eine kurze Notiz auf Deutsch zurück, was du gesehen hast.';
 
             if (!apiKey) {
                 showOcrStatus('Bitte hinterlege deinen Gemini API-Key oben rechts unter „Synchronisiert / Offline“ → „Gemini API-Key“.', 'error');
