@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StromZähler Pro - Balkonkraftwerk & Verbrauchsanalyse</title>
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        /* Sanfte Einblend-Animation für Toasts/Modals */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.25s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+    <!-- Top Navigation / Header -->
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="bg-emerald-500/20 border border-emerald-400/30 p-2 rounded-xl text-emerald-400">
+                    <!-- Inline SVG Icon: Blitz / Zähler -->
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight leading-tight">StromZähler Pro</h1>
+                    <p class="text-xs text-slate-400">Zweirichtungszähler (1.8.0 / 2.8.0) & Balkonkraftwerk</p>
+                </div>
+            </div>
+
+            <!-- Schnellaktionen Header -->
+            <div class="flex items-center gap-2 flex-wrap">
+                <!-- Cloud-Sync Status Button -->
+                <button id="btnOpenSyncModal" type="button" title="Google Sheets Cloud-Sync konfigurieren"
+                        class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-2 rounded-lg transition">
+                    <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                    <span id="syncStatusText">Offline / Lokal</span>
+                </button>
+                <div class="flex items-center bg-slate-800 rounded-lg px-2.5 py-1.5 border border-slate-700 text-xs">
+                    <label for="priceInput" class="text-slate-400 mr-2 whitespace-nowrap">Strompreis:</label>
+                    <input type="number" id="priceInput" step="0.01" min="0" value="0.32"
+                           class="w-16 bg-slate-900 text-white border border-slate-600 rounded px-1.5 py-0.5 text-right font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <span class="text-slate-400 ml-1.5">€/kWh</span>
+                </div>
+                <button id="btnExportCsv" type="button" title="Als CSV exportieren"
+                        class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-2 rounded-lg transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                    </svg>
+                    <span class="hidden sm:inline">CSV Export</span>
+                </button>
+                <label title="CSV importieren"
+                       class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-2 rounded-lg transition cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
+                    </svg>
+                    <span class="hidden sm:inline">Import</span>
+                    <input type="file" id="csvFileInput" accept=".csv,text/csv" class="hidden">
+                </label>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hauptinhalt -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- Toast / Benachrichtigungsbereich (statt alert()) -->
+        <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+        <!-- Oberer Bereich: Eingabeformular + Foto-Scanner -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Formular für neue Ablesung -->
+            <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <h2 class="text-base sm:text-lg font-bold text-slate-900">Neue Zählerablesung</h2>
+                        <p class="text-xs text-slate-500">Optimiert für Zweirichtungszähler (z. B. Logarex LK13BE)</p>
+                    </div>
+                    <button id="btnLoadSample" type="button"
+                            class="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline px-2 py-1 rounded">
+                        Beispieldaten laden
+                    </button>
+                </div>
+
+                <form id="readingForm" class="space-y-4">
+                    <div>
+                        <label for="inputDate" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Datum & Uhrzeit der Ablesung
+                        </label>
+                        <input type="datetime-local" id="inputDate" required
+                               class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="inputConsumption" class="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase tracking-wider mb-1.5">
+                                <span>Bezug / Verbrauch</span>
+                                <span class="bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-mono text-[11px]">1.8.0</span>
+                            </label>
+                            <div class="relative">
+                                <input type="number" id="inputConsumption" step="0.01" min="0" required placeholder="z. B. 4250.5"
+                                       class="w-full rounded-xl border border-slate-300 bg-slate-50 pl-3.5 pr-12 py-2.5 text-base font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                                <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">kWh</span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="inputFeedIn" class="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase tracking-wider mb-1.5">
+                                <span>Einspeisung / BKW</span>
+                                <span class="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-mono text-[11px]">2.8.0</span>
+                            </label>
+                            <div class="relative">
+                                <input type="number" id="inputFeedIn" step="0.01" min="0" required placeholder="z. B. 312.4"
+                                       class="w-full rounded-xl border border-slate-300 bg-slate-50 pl-3.5 pr-12 py-2.5 text-base font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
+                                <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">kWh</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="inputNote" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Notiz <span class="text-slate-400 font-normal normal-case">(optional)</span>
+                        </label>
+                        <input type="text" id="inputNote" placeholder="z. B. Sonnig, Waschmaschine lief, Wechselrichter neu gestartet..."
+                               class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                    </div>
+
+                    <div class="pt-1 flex flex-wrap gap-3">
+                        <button type="submit"
+                                class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-6 py-3 rounded-xl shadow-sm transition active:scale-[0.99]">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"></path>
+                            </svg>
+                            Ablesung speichern
+                        </button>
+                        <button type="button" id="btnResetForm"
+                                class="inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm px-4 py-3 rounded-xl transition">
+                            Zurücksetzen
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Kamera / KI-Zählerscanner (Gemini API) -->
+            <div class="lg:col-span-5 bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl shadow-sm p-5 sm:p-6 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <h2 class="text-base sm:text-lg font-bold flex items-center gap-2">
+                            <svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                            </svg>
+                            Foto-Scanner (KI)
+                        </h2>
+                        <span class="text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-400/30 px-2 py-0.5 rounded-full">
+                            Gemini Vision
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-300 mb-4 leading-relaxed">
+                        Fotografiere das Display deines Zählers. Die KI versucht automatisch die Werte für <strong class="text-blue-300">1.8.0 (Bezug)</strong> und <strong class="text-emerald-300">2.8.0 (Einspeisung)</strong> auszulesen.
+                    </p>
+
+                    <!-- Bildvorschau -->
+                    <div id="photoPreviewWrapper" class="hidden mb-4 relative rounded-xl overflow-hidden border border-slate-600 bg-slate-950">
+                        <img id="photoPreview" src="" alt="Vorschau Zählerfoto" class="w-full h-44 object-contain">
+                        <button type="button" id="btnRemovePhoto" title="Foto entfernen"
+                                class="absolute top-2 right-2 bg-slate-900/80 hover:bg-red-600 text-white p-1.5 rounded-lg transition">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path>
+                            </svg>
+                        </button>
+                    </div>
+
+                    <!-- Statusanzeige KI-Analyse -->
+                    <div id="ocrStatus" class="hidden mb-4 rounded-xl p-3 text-xs border"></div>
+                </div>
+
+                <div class="space-y-2.5">
+                    <label class="w-full inline-flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm px-4 py-3 rounded-xl cursor-pointer transition shadow-sm">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+                        </svg>
+                        <span>Foto aufnehmen / Zähler scannen</span>
+                        <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden">
+                    </label>
+
+                    <button type="button" id="btnAnalyzePhoto" disabled
+                            class="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition">
+                        <svg id="analyzeSpinner" class="w-4 h-4 animate-spin hidden" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                        </svg>
+                        <span id="analyzeBtnText">Mit KI auslesen & eintragen</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- KPI-Karten -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- Tagesverbrauch -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Tagesverbrauch (Ø)</span>
+                    <span class="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13 17h8m0 0V9m0 8l-8-8-4 4-6-6"></path>
+                        </svg>
+                    </span>
+                </div>
+                <div class="flex items-baseline gap-1.5">
+                    <span id="kpiAvgConsumption" class="text-2xl sm:text-3xl font-extrabold text-slate-900">–</span>
+                    <span class="text-sm font-medium text-slate-500">kWh/Tag</span>
+                </div>
+                <p id="kpiAvgConsumptionSub" class="text-xs text-slate-500 mt-1.5">Letztes Intervall: –</p>
+            </div>
+
+            <!-- Tageseinspeisung -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Einspeisung (Ø)</span>
+                    <span class="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>
+                        </svg>
+                    </span>
+                </div>
+                <div class="flex items-baseline gap-1.5">
+                    <span id="kpiAvgFeedIn" class="text-2xl sm:text-3xl font-extrabold text-emerald-600">–</span>
+                    <span class="text-sm font-medium text-slate-500">kWh/Tag</span>
+                </div>
+                <p id="kpiAvgFeedInSub" class="text-xs text-slate-500 mt-1.5">Letztes Intervall: –</p>
+            </div>
+
+            <!-- Gesamtzeitraum -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Erfasster Zeitraum</span>
+                    <span class="p-1.5 bg-slate-100 text-slate-600 rounded-lg">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                        </svg>
+                    </span>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-sm">
+                        <span class="text-slate-600">Bezug:</span>
+                        <span id="kpiTotalConsumption" class="font-bold text-blue-700">–</span>
+                    </div>
+                    <div class="flex justify-between text-sm">
+                        <span class="text-slate-600">Einspeisung:</span>
+                        <span id="kpiTotalFeedIn" class="font-bold text-emerald-700">–</span>
+                    </div>
+                </div>
+                <p id="kpiTotalDays" class="text-xs text-slate-500 mt-1.5">Dauer: –</p>
+            </div>
+
+            <!-- Jahresprognose -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Jahresprognose</span>
+                    <span class="p-1.5 bg-amber-50 text-amber-600 rounded-lg">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                    </span>
+                </div>
+                <div class="flex items-baseline gap-1.5">
+                    <span id="kpiYearCost" class="text-2xl sm:text-3xl font-extrabold text-slate-900">–</span>
+                    <span class="text-sm font-medium text-slate-500">€/Jahr</span>
+                </div>
+                <p id="kpiYearKwh" class="text-xs text-slate-500 mt-1.5">Verbrauch: – kWh/Jahr</p>
+            </div>
+        </section>
+
+        <!-- Interaktive Diagramme -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Balkendiagramm: Verbrauch vs. Einspeisung (kWh/Tag) -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                <div class="mb-4">
+                    <h3 class="text-base font-bold text-slate-900">Verbrauch vs. Einspeisung</h3>
+                    <p class="text-xs text-slate-500">Durchschnitt in kWh/Tag pro Ableseintervall</p>
+                </div>
+                <div class="relative h-64 w-full">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Liniendiagramm: Absolute Zählerstände -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                <div class="mb-4">
+                    <h3 class="text-base font-bold text-slate-900">Verlauf der Zählerstände</h3>
+                    <p class="text-xs text-slate-500">Absolute Stände in kWh (1.8.0 Bezug & 2.8.0 Einspeisung)</p>
+                </div>
+                <div class="relative h-64 w-full">
+                    <canvas id="lineChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Verlaufstabelle -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-base font-bold text-slate-900">Ablesehistorie</h3>
+                    <p class="text-xs text-slate-500">Chronologische Übersicht aller gespeicherten Zählerstände</p>
+                </div>
+                <button id="btnClearAll" type="button"
+                        class="text-xs font-medium text-red-600 hover:text-red-700 hover:bg-red-50 px-3 py-1.5 rounded-lg transition">
+                    Alle Daten löschen
+                </button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-slate-500 text-[11px] font-semibold uppercase tracking-wider border-b border-slate-200">
+                            <th class="px-4 py-3">Datum / Uhrzeit</th>
+                            <th class="px-4 py-3 text-right">Bezug (1.8.0)</th>
+                            <th class="px-4 py-3 text-right">Einspeisung (2.8.0)</th>
+                            <th class="px-4 py-3 text-right">Zeitraum</th>
+                            <th class="px-4 py-3 text-right">Δ Bezug (Ø/Tag)</th>
+                            <th class="px-4 py-3 text-right">Δ Einspeisung (Ø/Tag)</th>
+                            <th class="px-4 py-3">Notiz</th>
+                            <th class="px-4 py-3 text-center">Aktion</th>
+                        </tr>
+                    </thead>
+                    <tbody id="readingsTableBody" class="divide-y divide-slate-100 text-sm">
+                        <!-- Dynamisch befüllt -->
+                    </tbody>
+                </table>
+            </div>
+            <div id="emptyState" class="hidden p-10 text-center text-slate-400">
+                <p class="text-sm font-medium text-slate-600">Noch keine Ablesungen vorhanden.</p>
+                <p class="text-xs mt-1">Trage oben deinen ersten Zählerstand ein oder lade die Beispieldaten.</p>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-4 mt-6">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap justify-between items-center gap-2 text-xs text-slate-500">
+            <span>Daten werden lokal in deinem Browser (localStorage) gespeichert.</span>
+            <span>Optimiert für Zweirichtungszähler (1.8.0 / 2.8.0)</span>
+        </div>
+    </footer>
+
+    <!-- Bestätigungs-Modal (statt confirm()) -->
+    <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 animate-fade-in">
+            <h4 id="confirmTitle" class="text-base font-bold text-slate-900 mb-2">Bestätigung</h4>
+            <p id="confirmMessage" class="text-sm text-slate-600 mb-5"></p>
+            <div class="flex justify-end gap-2.5">
+                <button id="confirmCancel" type="button"
+                        class="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
+                    Abbrechen
+                </button>
+                <button id="confirmOk" type="button"
+                        class="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl transition">
+                    Löschen
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Google Sheets Cloud-Sync -->
+    <div id="syncModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 animate-fade-in my-8 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-start justify-between gap-4 mb-4">
+                <div>
+                    <h4 class="text-lg font-bold text-slate-900">Cloud-Sync (Google Sheets)</h4>
+                    <p class="text-xs text-slate-500 mt-0.5">Synchronisiere deine Ablesungen automatisch zwischen Smartphone & PC.</p>
+                </div>
+                <button id="btnCloseSyncModal" type="button" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label for="syncUrlInput" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                        Google Apps Script Web-App URL
+                    </label>
+                    <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec"
+                           class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <p class="text-[11px] text-slate-500 mt-1">Leer lassen, um die App rein lokal im Browser (localStorage) zu nutzen.</p>
+                </div>
+
+                <div class="flex flex-wrap gap-2">
+                    <button id="btnSaveSyncUrl" type="button"
+                            class="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2 rounded-xl transition">
+                        URL speichern & verbinden
+                    </button>
+                    <button id="btnManualSync" type="button"
+                            class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-xl transition">
+                        Jetzt synchronisieren
+                    </button>
+                    <button id="btnUploadLocalToSheet" type="button"
+                            class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold px-4 py-2 rounded-xl transition">
+                        Lokale Daten hochladen
+                    </button>
+                </div>
+
+                <hr class="border-slate-200 my-4">
+
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <h5 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Fertiger Google-Apps-Script-Code</h5>
+                        <button id="btnCopyAppsScript" type="button"
+                                class="text-xs font-semibold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition">
+                            Code kopieren
+                        </button>
+                    </div>
+                    <p class="text-xs text-slate-600 mb-2">
+                        1. Öffne eine neue Google-Tabelle → <strong>Erweiterungen → Apps Script</strong>.<br>
+                        2. Ersetze den Inhalt durch diesen Code und klicke auf <strong>Bereitstellen → Neue Bereitstellung → Web-App</strong>.<br>
+                        3. Ausführen als: <em>Ich</em> | Zugriff: <em>Jeder</em>. Kopiere die erhaltene URL oben hinein.
+                    </p>
+                    <pre id="appsScriptCode" class="bg-slate-900 text-slate-100 text-[11px] font-mono p-4 rounded-xl overflow-x-auto max-h-64 leading-relaxed">function getSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName('Ablesungen');
+  if (!sheet) {
+    sheet = ss.insertSheet('Ablesungen');
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['id', 'timestamp', 'bezug', 'einspeisung', 'note']);
+  }
+  return sheet;
+}
+
+function jsonOut_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  try {
+    const sheet = getSheet_();
+    const values = sheet.getDataRange().getValues();
+    const rows = [];
+    for (let i = 1; i &lt; values.length; i++) {
+      const r = values[i];
+      if (!r[0] &amp;&amp; !r[1]) continue;
+      rows.push({
+        id: String(r[0]),
+        timestamp: String(r[1]),
+        consumption: Number(r[2]),
+        feedIn: Number(r[3]),
+        note: r[4] ? String(r[4]) : ''
+      });
+    }
+    return jsonOut_({ status: 'ok', data: rows });
+  } catch (err) {
+    return jsonOut_({ status: 'error', message: err.message });
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = getSheet_();
+    const body = JSON.parse(e.postData.contents || '{}');
+    const action = body.action;
+
+    if (action === 'add' &amp;&amp; body.reading) {
+      const r = body.reading;
+      sheet.appendRow([r.id, r.timestamp, Number(r.consumption), Number(r.feedIn), r.note || '']);
+      return jsonOut_({ status: 'ok', action: 'add' });
+    }
+
+    if (action === 'delete' &amp;&amp; body.id) {
+      const values = sheet.getDataRange().getValues();
+      for (let i = values.length - 1; i &gt;= 1; i--) {
+        if (String(values[i][0]) === String(body.id)) {
+          sheet.deleteRow(i + 1);
+          break;
+        }
+      }
+      return jsonOut_({ status: 'ok', action: 'delete' });
+    }
+
+    if (action === 'bulkReplace' &amp;&amp; Array.isArray(body.readings)) {
+      sheet.clearContents();
+      sheet.appendRow(['id', 'timestamp', 'bezug', 'einspeisung', 'note']);
+      const rows = body.readings.map(r =&gt; [r.id, r.timestamp, Number(r.consumption), Number(r.feedIn), r.note || '']);
+      if (rows.length &gt; 0) {
+        sheet.getRange(2, 1, rows.length, 5).setValues(rows);
+      }
+      return jsonOut_({ status: 'ok', action: 'bulkReplace', count: rows.length });
+    }
+
+    return jsonOut_({ status: 'error', message: 'Unbekannte Aktion' });
+  } catch (err) {
+    return jsonOut_({ status: 'error', message: err.message });
+  } finally {
+    lock.releaseLock();
+  }
+}</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * StromZähler Pro - Hauptlogik
+         * Speicherung in localStorage, Chart.js Visualisierung, CSV Import/Export,
+         * KI-gestützte Zählerstandserkennung via Gemini API sowie Google-Sheets-Sync.
+         */
+
+        const STORAGE_KEY = 'stromzaehler_pro_readings_v1';
+        const PRICE_KEY = 'stromzaehler_pro_price_v1';
+        const SYNC_URL_KEY = 'stromzaehler_pro_sync_url_v1';
+
+        // Realistische Beispieldaten für einen digitalen Zweirichtungszähler mit Balkonkraftwerk
+        const SAMPLE_READINGS = [
+            { id: 'sample-1', timestamp: '2026-12-10T08:30', consumption: 4120.40, feedIn: 285.10, note: 'Startwert' },
+            { id: 'sample-2', timestamp: '2026-12-20T09:15', consumption: 4218.90, feedIn: 294.60, note: 'Leicht bewölkt' },
+            { id: 'sample-3', timestamp: '2026-12-30T14:00', consumption: 4312.20, feedIn: 306.80, note: 'Sonniger Wintertag' }
+        ];
+
+        // Anwendungszustand
+        let readings = [];
+        let syncUrl = '';
+        let currentPhotoBase64 = null;
+        let currentPhotoMimeType = 'image/jpeg';
+        let barChartInstance = null;
+        let lineChartInstance = null;
+        let confirmCallback = null;
+
+        // DOM-Referenzen
+        const readingForm = document.getElementById('readingForm');
+        const inputDate = document.getElementById('inputDate');
+        const inputConsumption = document.getElementById('inputConsumption');
+        const inputFeedIn = document.getElementById('inputFeedIn');
+        const inputNote = document.getElementById('inputNote');
+        const priceInput = document.getElementById('priceInput');
+
+        const syncModal = document.getElementById('syncModal');
+        const syncUrlInput = document.getElementById('syncUrlInput');
+        const syncStatusDot = document.getElementById('syncStatusDot');
+        const syncStatusText = document.getElementById('syncStatusText');
+
+        const readingsTableBody = document.getElementById('readingsTableBody');
+        const emptyState = document.getElementById('emptyState');
+        const toastContainer = document.getElementById('toastContainer');
+        const confirmModal = document.getElementById('confirmModal');
+        const confirmTitle = document.getElementById('confirmTitle');
+        const confirmMessage = document.getElementById('confirmMessage');
+        const confirmCancel = document.getElementById('confirmCancel');
+        const confirmOk = document.getElementById('confirmOk');
+
+        const cameraInput = document.getElementById('cameraInput');
+        const photoPreviewWrapper = document.getElementById('photoPreviewWrapper');
+        const photoPreview = document.getElementById('photoPreview');
+        const btnRemovePhoto = document.getElementById('btnRemovePhoto');
+        const btnAnalyzePhoto = document.getElementById('btnAnalyzePhoto');
+        const analyzeSpinner = document.getElementById('analyzeSpinner');
+        const analyzeBtnText = document.getElementById('analyzeBtnText');
+        const ocrStatus = document.getElementById('ocrStatus');
+
+        // Hilfsfunktionen
+        function setCurrentDateTime() {
+            const now = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            inputDate.value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        }
+
+        function saveData() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(readings));
+            } catch (e) {
+                console.error('Fehler beim Speichern in localStorage:', e);
+            }
+        }
+
+        function sortReadings() {
+            readings.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        }
+
+        function fmtNum(val, decimals = 2) {
+            if (typeof val !== 'number' || isNaN(val)) return '–';
+            return val.toLocaleString('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+        }
+
+        function computeIntervals() {
+            return readings.map((item, idx) => {
+                if (idx === 0) {
+                    return {
+                        ...item,
+                        days: null,
+                        hours: null,
+                        diffConsumption: null,
+                        diffFeedIn: null,
+                        avgConsPerDay: null,
+                        avgFeedPerDay: null
+                    };
+                }
+                const prev = readings[idx - 1];
+                const diffMs = new Date(item.timestamp) - new Date(prev.timestamp);
+                const hours = diffMs / (1000 * 60 * 60);
+                const days = hours / 24;
+                const diffConsumption = item.consumption - prev.consumption;
+                const diffFeedIn = item.feedIn - prev.feedIn;
+                return {
+                    ...item,
+                    days,
+                    hours,
+                    diffConsumption,
+                    diffFeedIn,
+                    avgConsPerDay: days > 0 ? diffConsumption / days : null,
+                    avgFeedPerDay: days > 0 ? diffFeedIn / days : null
+                };
+            });
+        }
+
+        function renderAll() {
+            const enriched = computeIntervals();
+            renderKPIs(enriched);
+            renderTable(enriched);
+            renderCharts(enriched);
+        }
+
+        function showToast(message, type = 'info') {
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-red-600 text-white',
+                warning: 'bg-amber-500 text-slate-950',
+                info: 'bg-slate-800 text-white'
+            };
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto rounded-xl px-4 py-3 text-sm font-medium shadow-lg animate-fade-in ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            toastContainer.appendChild(toast);
+            setTimeout(() => {
+                toast.remove();
+            }, 3500);
+        }
+
+        function openConfirmModal(title, message, onConfirm) {
+            confirmTitle.textContent = title;
+            confirmMessage.textContent = message;
+            confirmCallback = onConfirm;
+            confirmModal.classList.remove('hidden');
+        }
+
+        confirmCancel.addEventListener('click', () => {
+            confirmModal.classList.add('hidden');
+            confirmCallback = null;
+        });
+
+        confirmOk.addEventListener('click', () => {
+            confirmModal.classList.add('hidden');
+            if (typeof confirmCallback === 'function') {
+                confirmCallback();
+            }
+            confirmCallback = null;
+        });
+
+        // Daten laden
+        function loadData() {
+            try {
+                const storedPrice = localStorage.getItem(PRICE_KEY);
+                if (storedPrice !== null) {
+                    priceInput.value = storedPrice;
+                }
+                syncUrl = localStorage.getItem(SYNC_URL_KEY) || '';
+                syncUrlInput.value = syncUrl;
+                updateSyncBadge(syncUrl ? 'loading' : 'offline');
+
+                const stored = localStorage.getItem(STORAGE_KEY);
+                if (stored) {
+                    readings = JSON.parse(stored);
+                } else {
+                    readings = [...SAMPLE_READINGS];
+                    saveData();
+                }
+            } catch (e) {
+                console.error('Fehler beim Laden aus localStorage:', e);
+                readings = [];
+            }
+            sortReadings();
+        }
+
+        function updateSyncBadge(state, customText) {
+            const dotMap = {
+                synced: 'bg-emerald-400',
+                loading: 'bg-amber-400 animate-pulse',
+                error: 'bg-red-500',
+                offline: 'bg-slate-400'
+            };
+            const textMap = {
+                synced: 'Synchronisiert',
+                loading: 'Lade...',
+                error: 'Sync-Fehler',
+                offline: 'Offline / Lokal'
+            };
+            syncStatusDot.className = `w-2 h-2 rounded-full ${dotMap[state] || dotMap.offline}`;
+            syncStatusText.textContent = customText || textMap[state] || textMap.offline;
+        }
+
+        async function fetchFromCloud(showNotification = false) {
+            if (!syncUrl) {
+                updateSyncBadge('offline');
+                return false;
+            }
+            updateSyncBadge('loading');
+            try {
+                const res = await fetch(syncUrl, { method: 'GET' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const json = await res.json();
+                if (json.status === 'ok' && Array.isArray(json.data)) {
+                    readings = json.data.map(r => ({
+                        id: String(r.id),
+                        timestamp: String(r.timestamp).slice(0, 16),
+                        consumption: Number(r.consumption),
+                        feedIn: Number(r.feedIn),
+                        note: r.note || ''
+                    }));
+                    sortReadings();
+                    saveData();
+                    renderAll();
+                    updateSyncBadge('synced');
+                    if (showNotification) showToast(`${readings.length} Einträge aus Google Sheets geladen!`, 'success');
+                    return true;
+                }
+                throw new Error(json.message || 'Ungültiges Antwortformat');
+            } catch (err) {
+                console.error('Cloud-Sync GET Fehler:', err);
+                updateSyncBadge('error');
+                if (showNotification) showToast('Verbindung zu Google Sheets fehlgeschlagen (lokaler Cache aktiv).', 'error');
+                return false;
+            }
+        }
+
+        async function postToCloud(payload) {
+            if (!syncUrl) return false;
+            updateSyncBadge('loading', 'Speichere...');
+            try {
+                // text/plain verhindert CORS-Preflight bei Google Apps Script Web-Apps
+                const res = await fetch(syncUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(payload)
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const json = await res.json();
+                if (json.status === 'ok') {
+                    updateSyncBadge('synced');
+                    return true;
+                }
+                throw new Error(json.message || 'Speicherfehler');
+            } catch (err) {
+                console.error('Cloud-Sync POST Fehler:', err);
+                updateSyncBadge('error');
+                showToast('Lokal gespeichert, aber Cloud-Sync fehlgeschlagen.', 'warning');
+                return false;
+            }
+        }
+
+        function renderKPIs(enriched) {
+            const price = parseFloat(priceInput.value) || 0;
+
+            if (enriched.length < 2) {
+                document.getElementById('kpiAvgConsumption').textContent = '–';
+                document.getElementById('kpiAvgConsumptionSub').textContent = 'Min. 2 Ablesungen nötig';
+                document.getElementById('kpiAvgFeedIn').textContent = '–';
+                document.getElementById('kpiAvgFeedInSub').textContent = 'Min. 2 Ablesungen nötig';
+                document.getElementById('kpiTotalConsumption').textContent = '–';
+                document.getElementById('kpiTotalFeedIn').textContent = '–';
+                document.getElementById('kpiTotalDays').textContent = 'Dauer: –';
+                document.getElementById('kpiYearCost').textContent = '–';
+                document.getElementById('kpiYearKwh').textContent = 'Verbrauch: – kWh/Jahr';
+                return;
+            }
+
+            const first = enriched[0];
+            const last = enriched[enriched.length - 1];
+            const totalDays = (new Date(last.timestamp) - new Date(first.timestamp)) / (1000 * 60 * 60 * 24);
+            const totalCons = last.consumption - first.consumption;
+            const totalFeed = last.feedIn - first.feedIn;
+
+            const overallAvgCons = totalDays > 0 ? totalCons / totalDays : 0;
+            const overallAvgFeed = totalDays > 0 ? totalFeed / totalDays : 0;
+
+            const yearKwh = overallAvgCons * 365;
+            const yearCost = yearKwh * price;
+
+            document.getElementById('kpiAvgConsumption').textContent = fmtNum(overallAvgCons, 2);
+            document.getElementById('kpiAvgConsumptionSub').textContent =
+                `Letztes Intervall: ${last.avgConsPerDay !== null ? fmtNum(last.avgConsPerDay, 2) + ' kWh/Tag' : '–'}`;
+
+            document.getElementById('kpiAvgFeedIn').textContent = fmtNum(overallAvgFeed, 2);
+            document.getElementById('kpiAvgFeedInSub').textContent =
+                `Letztes Intervall: ${last.avgFeedPerDay !== null ? fmtNum(last.avgFeedPerDay, 2) + ' kWh/Tag' : '–'}`;
+
+            document.getElementById('kpiTotalConsumption').textContent = `${fmtNum(totalCons, 2)} kWh`;
+            document.getElementById('kpiTotalFeedIn').textContent = `${fmtNum(totalFeed, 2)} kWh`;
+            document.getElementById('kpiTotalDays').textContent = `Dauer: ${fmtNum(totalDays, 1)} Tage`;
+
+            document.getElementById('kpiYearCost').textContent = fmtNum(yearCost, 0);
+            document.getElementById('kpiYearKwh').textContent = `Verbrauch: ~${fmtNum(yearKwh, 0)} kWh/Jahr`;
+        }
+
+        function renderTable(enriched) {
+            readingsTableBody.innerHTML = '';
+            if (enriched.length === 0) {
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            // Neueste Einträge oben anzeigen für bessere Übersicht auf dem Handy
+            const displayList = [...enriched].reverse();
+
+            displayList.forEach(item => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-50 transition';
+
+                const dt = new Date(item.timestamp);
+                const dateStr = dt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                const timeStr = dt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+                let durationHtml = '<span class="text-slate-400">Startwert</span>';
+                if (item.days !== null) {
+                    durationHtml = item.days >= 1
+                        ? `<span class="font-medium text-slate-700">${fmtNum(item.days, 1)} d</span><div class="text-[11px] text-slate-400">${fmtNum(item.hours, 0)} h</div>`
+                        : `<span class="font-medium text-slate-700">${fmtNum(item.hours, 1)} h</span>`;
+                }
+
+                let consDiffHtml = '<span class="text-slate-400">–</span>';
+                if (item.diffConsumption !== null) {
+                    consDiffHtml = `<div class="font-semibold text-blue-700">+${fmtNum(item.diffConsumption, 2)} kWh</div>
+                                    <div class="text-[11px] text-slate-500">Ø ${fmtNum(item.avgConsPerDay, 2)} / Tag</div>`;
+                }
+
+                let feedDiffHtml = '<span class="text-slate-400">–</span>';
+                if (item.diffFeedIn !== null) {
+                    feedDiffHtml = `<div class="font-semibold text-emerald-700">+${fmtNum(item.diffFeedIn, 2)} kWh</div>
+                                    <div class="text-[11px] text-slate-500">Ø ${fmtNum(item.avgFeedPerDay, 2)} / Tag</div>`;
+                }
+
+                tr.innerHTML = `
+                    <td class="px-4 py-3 whitespace-nowrap">
+                        <div class="font-semibold text-slate-900">${dateStr}</div>
+                        <div class="text-xs text-slate-500">${timeStr} Uhr</div>
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap font-mono font-medium text-slate-800">
+                        ${fmtNum(item.consumption, 2)}
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap font-mono font-medium text-emerald-700">
+                        ${fmtNum(item.feedIn, 2)}
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap text-xs">
+                        ${durationHtml}
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap text-xs">
+                        ${consDiffHtml}
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap text-xs">
+                        ${feedDiffHtml}
+                    </td>
+                    <td class="px-4 py-3 text-xs text-slate-600 max-w-[180px] truncate" title="${(item.note || '').replace(/"/g, '&quot;')}">
+                        ${item.note ? item.note : '<span class="text-slate-300">–</span>'}
+                    </td>
+                    <td class="px-4 py-3 text-center whitespace-nowrap">
+                        <button type="button" data-id="${item.id}" class="btn-delete-row text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition" title="Eintrag löschen">
+                            <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                            </svg>
+                        </button>
+                    </td>
+                `;
+                readingsTableBody.appendChild(tr);
+            });
+
+            // Delete-Event Listener registrieren
+            document.querySelectorAll('.btn-delete-row').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const id = e.currentTarget.getAttribute('data-id');
+                    openConfirmModal('Eintrag löschen', 'Möchtest du diese Zählerablesung wirklich dauerhaft löschen?', () => {
+                        readings = readings.filter(r => r.id !== id);
+                        saveData();
+                        renderAll();
+                        if (syncUrl) {
+                            postToCloud({ action: 'delete', id });
+                        }
+                        showToast('Ablesung gelöscht.', 'info');
+                    });
+                });
+            });
+        }
+
+        function renderCharts(enriched) {
+            // Labels für Balkendiagramm (Intervalle ab Index 1)
+            const intervalData = enriched.slice(1);
+            const barLabels = intervalData.map(item => {
+                const dt = new Date(item.timestamp);
+                return dt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+            });
+            const barCons = intervalData.map(i => Number((i.avgConsPerDay || 0).toFixed(2)));
+            const barFeed = intervalData.map(i => Number((i.avgFeedPerDay || 0).toFixed(2)));
+
+            const barCtx = document.getElementById('barChart').getContext('2d');
+            if (barChartInstance) barChartInstance.destroy();
+            barChartInstance = new Chart(barCtx, {
+                type: 'bar',
+                data: {
+                    labels: barLabels,
+                    datasets: [
+                        {
+                            label: 'Verbrauch (kWh/Tag)',
+                            data: barCons,
+                            backgroundColor: 'rgba(37, 99, 235, 0.85)',
+                            borderRadius: 6
+                        },
+                        {
+                            label: 'Einspeisung (kWh/Tag)',
+                            data: barFeed,
+                            backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                            borderRadius: 6
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 12, font: { family: 'Inter', size: 11 } } }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+
+            // Liniendiagramm: Absolute Zählerstände
+            const lineLabels = enriched.map(item => {
+                const dt = new Date(item.timestamp);
+                return dt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+            });
+            const lineCons = enriched.map(i => i.consumption);
+            const lineFeed = enriched.map(i => i.feedIn);
+
+            const lineCtx = document.getElementById('lineChart').getContext('2d');
+            if (lineChartInstance) lineChartInstance.destroy();
+            lineChartInstance = new Chart(lineCtx, {
+                type: 'line',
+                data: {
+                    labels: lineLabels,
+                    datasets: [
+                        {
+                            label: 'Bezug 1.8.0 (kWh)',
+                            data: lineCons,
+                            borderColor: '#2563eb',
+                            backgroundColor: 'rgba(37, 99, 235, 0.08)',
+                            borderWidth: 2.5,
+                            tension: 0.25,
+                            fill: true,
+                            yAxisID: 'y'
+                        },
+                        {
+                            label: 'Einspeisung 2.8.0 (kWh)',
+                            data: lineFeed,
+                            borderColor: '#10b981',
+                            backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                            borderWidth: 2.5,
+                            tension: 0.25,
+                            fill: true,
+                            yAxisID: 'y1'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 12, font: { family: 'Inter', size: 11 } } }
+                    },
+                    scales: {
+                        y: {
+                            type: 'linear',
+                            display: true,
+                            position: 'left',
+                            title: { display: true, text: '1.8.0 (kWh)', color: '#2563eb', font: { size: 10 } },
+                            grid: { color: '#f1f5f9' }
+                        },
+                        y1: {
+                            type: 'linear',
+                            display: true,
+                            position: 'right',
+                            title: { display: true, text: '2.8.0 (kWh)', color: '#10b981', font: { size: 10 } },
+                            grid: { drawOnChartArea: false }
+                        },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        // Formular absenden
+        readingForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const timestamp = inputDate.value;
+            const consumption = parseFloat(inputConsumption.value);
+            const feedIn = parseFloat(inputFeedIn.value);
+            const note = inputNote.value.trim();
+
+            if (!timestamp || isNaN(consumption) || isNaN(feedIn)) {
+                showToast('Bitte alle Felder korrekt ausfüllen.', 'warning');
+                return;
+            }
+
+            const newEntry = {
+                id: 'r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                timestamp,
+                consumption,
+                feedIn,
+                note
+            };
+
+            readings.push(newEntry);
+            sortReadings();
+            saveData();
+            renderAll();
+
+            if (syncUrl) {
+                postToCloud({ action: 'add', reading: newEntry });
+            }
+
+            inputConsumption.value = '';
+            inputFeedIn.value = '';
+            inputNote.value = '';
+            setCurrentDateTime();
+            showToast('Ablesung erfolgreich gespeichert!', 'success');
+        });
+
+        // Formular zurücksetzen
+        document.getElementById('btnResetForm').addEventListener('click', () => {
+            inputConsumption.value = '';
+            inputFeedIn.value = '';
+            inputNote.value = '';
+            setCurrentDateTime();
+        });
+
+        // Cloud-Sync Modal Events
+        document.getElementById('btnOpenSyncModal').addEventListener('click', () => {
+            syncUrlInput.value = syncUrl;
+            syncModal.classList.remove('hidden');
+        });
+        document.getElementById('btnCloseSyncModal').addEventListener('click', () => {
+            syncModal.classList.add('hidden');
+        });
+        document.getElementById('btnSaveSyncUrl').addEventListener('click', async () => {
+            syncUrl = syncUrlInput.value.trim();
+            localStorage.setItem(SYNC_URL_KEY, syncUrl);
+            if (syncUrl) {
+                await fetchFromCloud(true);
+            } else {
+                updateSyncBadge('offline');
+                showToast('Cloud-Sync deaktiviert (Offline/Lokal).', 'info');
+            }
+        });
+        document.getElementById('btnManualSync').addEventListener('click', async () => {
+            if (!syncUrl) {
+                showToast('Bitte zuerst eine Apps-Script-URL speichern.', 'warning');
+                return;
+            }
+            await fetchFromCloud(true);
+        });
+        document.getElementById('btnUploadLocalToSheet').addEventListener('click', () => {
+            if (!syncUrl) {
+                showToast('Bitte zuerst eine Apps-Script-URL speichern.', 'warning');
+                return;
+            }
+            openConfirmModal(
+                'Lokale Daten hochladen',
+                'Alle aktuell angezeigten lokalen Ablesungen werden in die Google-Tabelle übertragen (bestehende Zeilen in der Tabelle werden ersetzt). Fortfahren?',
+                async () => {
+                    const ok = await postToCloud({ action: 'bulkReplace', readings });
+                    if (ok) showToast(`${readings.length} Einträge nach Google Sheets hochgeladen!`, 'success');
+                }
+            );
+        });
+        document.getElementById('btnCopyAppsScript').addEventListener('click', () => {
+            const code = document.getElementById('appsScriptCode').innerText;
+            const textarea = document.createElement('textarea');
+            textarea.value = code;
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('Google-Apps-Script-Code kopiert!', 'success');
+            } catch (e) {
+                showToast('Kopieren fehlgeschlagen – bitte manuell markieren.', 'error');
+            }
+            document.body.removeChild(textarea);
+        });
+
+        // Formular zurücksetzen
+        document.getElementById('btnResetForm').addEventListener('click', () => {
+            inputConsumption.value = '';
+            inputFeedIn.value = '';
+            setCurrentDateTime();
+        });
+
+        // Strompreis ändern
+        priceInput.addEventListener('input', () => {
+            localStorage.setItem(PRICE_KEY, priceInput.value);
+            renderKPIs(computeIntervals());
+        });
+
+        // Beispieldaten laden
+        document.getElementById('btnLoadSample').addEventListener('click', () => {
+            openConfirmModal(
+                'Beispieldaten laden',
+                'Sollen die 3 realistischen Beispieldaten geladen werden? Bestehende Einträge werden ersetzt.',
+                () => {
+                    readings = [...SAMPLE_READINGS];
+                    saveData();
+                    renderAll();
+                    showToast('Beispieldaten geladen.', 'success');
+                }
+            );
+        });
+
+        // Alle Daten löschen
+        document.getElementById('btnClearAll').addEventListener('click', () => {
+            if (readings.length === 0) return;
+            openConfirmModal(
+                'Alle Daten löschen',
+                'Möchtest du wirklich sämtliche gespeicherten Zählerablesungen unwiderruflich entfernen?',
+                () => {
+                    readings = [];
+                    saveData();
+                    renderAll();
+                    showToast('Alle Daten gelöscht.', 'info');
+                }
+            );
+        });
+
+        // CSV Export
+        document.getElementById('btnExportCsv').addEventListener('click', () => {
+            if (readings.length === 0) {
+                showToast('Keine Daten zum Exportieren vorhanden.', 'warning');
+                return;
+            }
+            sortReadings();
+            let csv = 'Datum_Uhrzeit;Bezug_1_8_0_kWh;Einspeisung_2_8_0_kWh\n';
+            readings.forEach(r => {
+                csv += `${r.timestamp};${r.consumption};${r.feedIn}\n`;
+            });
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `stromzaehler_export_${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('CSV-Export heruntergeladen.', 'success');
+        });
+
+        // CSV Import
+        document.getElementById('csvFileInput').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const text = event.target.result;
+                    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+                    if (lines.length < 2) {
+                        showToast('CSV-Datei enthält keine gültigen Daten.', 'warning');
+                        return;
+                    }
+                    const imported = [];
+                    for (let i = 1; i < lines.length; i++) {
+                        const parts = lines[i].split(/[;,]/);
+                        if (parts.length >= 3) {
+                            const ts = parts[0].trim();
+                            const cons = parseFloat(parts[1].replace(',', '.'));
+                            const feed = parseFloat(parts[2].replace(',', '.'));
+                            if (ts && !isNaN(cons) && !isNaN(feed)) {
+                                imported.push({
+                                    id: 'imp-' + Date.now() + '-' + i,
+                                    timestamp: ts,
+                                    consumption: cons,
+                                    feedIn: feed
+                                });
+                            }
+                        }
+                    }
+                    if (imported.length === 0) {
+                        showToast('Keine gültigen Zeilen in der CSV gefunden.', 'error');
+                        return;
+                    }
+                    readings = imported;
+                    sortReadings();
+                    saveData();
+                    renderAll();
+                    showToast(`${imported.length} Ablesungen importiert!`, 'success');
+                } catch (err) {
+                    console.error(err);
+                    showToast('Fehler beim Lesen der CSV-Datei.', 'error');
+                }
+            };
+            reader.readAsText(file);
+            e.target.value = '';
+        });
+
+        // Kamera / Bildauswahl für KI-Zählerscan
+        cameraInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            currentPhotoMimeType = file.type || 'image/jpeg';
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const dataUrl = event.target.result;
+                photoPreview.src = dataUrl;
+                photoPreviewWrapper.classList.remove('hidden');
+                currentPhotoBase64 = dataUrl.split(',')[1];
+                btnAnalyzePhoto.disabled = false;
+                ocrStatus.classList.add('hidden');
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Foto entfernen
+        btnRemovePhoto.addEventListener('click', () => {
+            photoPreview.src = '';
+            photoPreviewWrapper.classList.add('hidden');
+            currentPhotoBase64 = null;
+            btnAnalyzePhoto.disabled = true;
+            cameraInput.value = '';
+            ocrStatus.classList.add('hidden');
+        });
+
+        function showOcrStatus(message, type = 'info') {
+            const styles = {
+                info: 'bg-slate-800 border-slate-600 text-slate-200',
+                success: 'bg-emerald-900/50 border-emerald-500/50 text-emerald-200',
+                error: 'bg-red-900/50 border-red-500/50 text-red-200'
+            };
+            ocrStatus.className = `mb-4 rounded-xl p-3 text-xs border ${styles[type] || styles.info}`;
+            ocrStatus.textContent = message;
+            ocrStatus.classList.remove('hidden');
+        }
+
+        // KI-Auslesung via Gemini API (gemini-3-flash-preview)
+        btnAnalyzePhoto.addEventListener('click', async () => {
+            if (!currentPhotoBase64) return;
+
+            btnAnalyzePhoto.disabled = true;
+            analyzeSpinner.classList.remove('hidden');
+            analyzeBtnText.textContent = 'Analysiere Zählerfoto...';
+            showOcrStatus('Die KI liest das Display aus (1.8.0 & 2.8.0)...', 'info');
+
+            const prompt = `Analysiere dieses Foto eines digitalen Zweirichtungsstromzählers (z. B. Logarex LK13BE).
+Lies nach Möglichkeit folgende Werte in kWh ab:
+- 1.8.0 (Bezug / Verbrauch)
+- 2.8.0 (Einspeisung / Balkonkraftwerk)
+Wenn nur einer der beiden Werte sichtbar ist, setze den anderen auf null.
+Antworte ausschließlich im vorgegebenen JSON-Format.`;
+
+            const apiKey = ""; // Wird in der Laufzeitumgebung automatisch bereitgestellt
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+            const payload = {
+                contents: [
+                    {
+                        role: "user",
+                        parts: [
+                            { text: prompt },
+                            {
+                                inlineData: {
+                                    mimeType: currentPhotoMimeType,
+                                    data: currentPhotoBase64
+                                }
+                            }
+                        ]
+                    }
+                ],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            consumption_1_8_0: { type: "NUMBER", nullable: true },
+                            feedIn_2_8_0: { type: "NUMBER", nullable: true },
+                            note: { type: "STRING" }
+                        }
+                    }
+                }
+            };
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const result = await response.json();
+                const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (!text) throw new Error('Keine Antwort von der KI erhalten.');
+
+                const parsed = JSON.parse(text);
+                let foundAny = false;
+
+                if (typeof parsed.consumption_1_8_0 === 'number' && !isNaN(parsed.consumption_1_8_0)) {
+                    inputConsumption.value = parsed.consumption_1_8_0;
+                    foundAny = true;
+                }
+                if (typeof parsed.feedIn_2_8_0 === 'number' && !isNaN(parsed.feedIn_2_8_0)) {
+                    inputFeedIn.value = parsed.feedIn_2_8_0;
+                    foundAny = true;
+                }
+
+                if (foundAny) {
+                    showOcrStatus(`Erkannt! Bitte prüfe die Werte im Formular. ${parsed.note ? '(' + parsed.note + ')' : ''}`, 'success');
+                    showToast('Zählerstand aus Foto übernommen!', 'success');
+                } else {
+                    showOcrStatus('Es konnte kein eindeutiger Wert erkannt werden. Bitte versuche ein schärferes Foto oder trage den Wert manuell ein.', 'error');
+                }
+            } catch (err) {
+                console.error('OCR Fehler:', err);
+                showOcrStatus('KI-Analyse derzeit nicht erreichbar oder Foto konnte nicht verarbeitet werden. Bitte Werte manuell eingeben.', 'error');
+            } finally {
+                btnAnalyzePhoto.disabled = false;
+                analyzeSpinner.classList.add('hidden');
+                analyzeBtnText.textContent = 'Mit KI auslesen & eintragen';
+            }
+        });
+
+        // Initialisierung beim Laden der Seite
+        window.addEventListener('DOMContentLoaded', () => {
+            setCurrentDateTime();
+            loadData();
+            renderAll();
+            if (syncUrl) {
+                fetchFromCloud(false);
+            }
+        });
+    </script>
+</body>
+</html>
